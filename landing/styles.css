@@ -957,7 +957,8 @@ code {
   padding: 0 var(--space-2) var(--space-1);
 }
 
-.scope-explanation strong {
+.scope-explanation strong,
+.faq-list details > p strong {
   color: var(--ink);
 }
 
