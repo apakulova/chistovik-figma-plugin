@@ -214,7 +214,7 @@ assert.strictEqual(analyticsPayload.properties.$process_person_profile, false);
 assert.strictEqual(analyticsPayload.properties.$geoip_disable, true);
 assert.strictEqual(analyticsPayload.properties.analytics_schema_version, 13);
 assert.strictEqual(analyticsPayload.properties.mode, "default");
-assert.strictEqual(analyticsPayload.properties.plugin_release, "2026-12-08");
+assert.strictEqual(analyticsPayload.properties.plugin_release, "2026-12-09");
 assert.strictEqual(Object.prototype.hasOwnProperty.call(analyticsPayload.properties, "plugin_version"), false);
 
 const legacyQueuedEvent = {
