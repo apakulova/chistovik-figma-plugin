@@ -1,7 +1,8 @@
 const {
   assertRequiredEnv,
+  getMoscowDateParts,
 } = require("../scripts/lib/analytics-report");
-const { deliverDailyAnalyticsReport } = require("../scripts/lib/daily-report-delivery");
+const { deliverDailyAnalyticsReport, deliverMonthlyAnalyticsReport } = require("../scripts/lib/daily-report-delivery");
 const { getNumberDiagnosticsDatabaseUrl, shouldDeleteNumberDiagnostics } = require("../scripts/lib/number-diagnostics-config");
 const { deleteNumberDiagnosticCases } = require("../scripts/lib/number-diagnostics-store");
 
@@ -37,10 +38,15 @@ module.exports = async function handler(request, response) {
       "TELEGRAM_CHAT_ID",
     ]);
 
-    const delivery = await deliverDailyAnalyticsReport(
-      { source: "vercel_fallback" },
-      process.env
-    );
+    const options = { source: "vercel_fallback", referenceDate: new Date() };
+    const reports = [deliverDailyAnalyticsReport(options)];
+    if (getMoscowDateParts(options.referenceDate).day === 1) {
+      reports.push(deliverMonthlyAnalyticsReport(options));
+    }
+    const results = await Promise.allSettled(reports);
+    const failure = results.find(item => item.status === "rejected");
+    if (failure) throw failure.reason;
+    const delivery = results[0].value;
 
     if (shouldDeleteNumberDiagnostics() && getNumberDiagnosticsDatabaseUrl(process.env)) {
       await deleteNumberDiagnosticCases(process.env);
@@ -48,6 +54,7 @@ module.exports = async function handler(request, response) {
 
     sendJson(response, 200, {
       delivery: delivery.status,
+      monthlyDelivery: results[1]?.value.status,
       ok: true,
       period: "yesterday",
       reportDate: delivery.reportDate,

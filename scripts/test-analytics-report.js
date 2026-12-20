@@ -648,6 +648,7 @@ async function run() {
 
   assert.deepStrictEqual(TELEGRAM_COMMANDS, [
     { command: "today", description: "Отчёт за сегодня" },
+    { command: "month", description: "Отчёт за месяц" },
     { command: "speed", description: "Отчёт по скорости за 7 дней" },
     { command: "errors", description: "Отчёт по ошибкам за 7 дней" },
   ]);

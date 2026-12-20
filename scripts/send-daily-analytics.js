@@ -1,7 +1,7 @@
 const {
   assertRequiredEnv,
 } = require("./lib/analytics-report");
-const { deliverDailyAnalyticsReport } = require("./lib/daily-report-delivery");
+const { deliverDailyAnalyticsReport, deliverMonthlyAnalyticsReport } = require("./lib/daily-report-delivery");
 const { getNumberDiagnosticsDatabaseUrl, shouldDeleteNumberDiagnostics } = require("./lib/number-diagnostics-config");
 const { deleteNumberDiagnosticCases } = require("./lib/number-diagnostics-store");
 
@@ -17,7 +17,8 @@ async function main() {
   ]);
 
   const source = process.env.DAILY_REPORT_SOURCE || "github_manual";
-  const delivery = await deliverDailyAnalyticsReport(
+  const deliver = process.env.REPORT_PERIOD === "monthly" ? deliverMonthlyAnalyticsReport : deliverDailyAnalyticsReport;
+  const delivery = await deliver(
     {
       force: isEnabled(process.env.DAILY_REPORT_FORCE),
       source,
@@ -29,7 +30,7 @@ async function main() {
     console.log(delivery.message);
   }
 
-  if (shouldDeleteNumberDiagnostics() && getNumberDiagnosticsDatabaseUrl(process.env)) {
+  if (process.env.REPORT_PERIOD !== "monthly" && shouldDeleteNumberDiagnostics() && getNumberDiagnosticsDatabaseUrl(process.env)) {
     await deleteNumberDiagnosticCases(process.env);
   }
 }

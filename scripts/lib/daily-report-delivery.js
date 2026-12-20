@@ -10,6 +10,9 @@ const {
   markDailyReportUncertain,
 } = require("./daily-report-delivery-store");
 
+const { getMonthlyRange } = require("./monthly-analytics");
+const { createMonthlyMessageOrDiagnostic } = require("./monthly-report");
+
 const MOSCOW_TIME_ZONE = "Europe/Moscow";
 
 function formatMoscowIsoDate(date) {
@@ -29,15 +32,26 @@ function getDailyReportDate(referenceDate = new Date()) {
   return formatMoscowIsoDate(dateRange.start);
 }
 
-async function deliverDailyAnalyticsReport(options = {}, env = process.env, dependencies = {}) {
+function deliverDailyAnalyticsReport(options = {}, env = process.env, dependencies = {}) {
+  const create = dependencies.createAnalyticsMessageOrDiagnostic || createAnalyticsMessageOrDiagnostic;
+  return deliverReport("daily", getDailyReportDate(options.referenceDate),
+    () => create("yesterday", env), options, env, dependencies);
+}
+
+function deliverMonthlyAnalyticsReport(options = {}, env = process.env, dependencies = {}) {
+  const range = getMonthlyRange(options.referenceDate, true);
+  const create = dependencies.createMonthlyMessageOrDiagnostic || createMonthlyMessageOrDiagnostic;
+  return deliverReport("monthly", range.key, () => create(env, range, options.source === "github_primary"),
+    options, env, dependencies);
+}
+
+async function deliverReport(period, reportDate, create, options, env, dependencies) {
   const source = options.source || "unknown";
-  const referenceDate = options.referenceDate || new Date();
-  const reportDate = getDailyReportDate(referenceDate);
   const claim = await (dependencies.claimDailyReportDelivery || claimDailyReportDelivery)(
     reportDate,
     source,
     { force: options.force === true },
-    env
+    env, period
   );
 
   if (!claim.acquired) {
@@ -50,25 +64,22 @@ async function deliverDailyAnalyticsReport(options = {}, env = process.env, depe
           ? "needs_manual_check"
           : "already_running",
     };
-    console.log(`[daily-report] ${result.status} date=${reportDate} source=${source}`);
+    console.log(`[${period}-report] ${result.status} date=${reportDate} source=${source}`);
     return result;
   }
 
   let telegramAccepted = false;
 
   try {
-    const message = await (dependencies.createAnalyticsMessageOrDiagnostic || createAnalyticsMessageOrDiagnostic)(
-      "yesterday",
-      env
-    );
+    const message = await create();
     await (dependencies.sendTelegramMessage || sendTelegramMessage)(message, env);
     telegramAccepted = true;
     await (dependencies.markDailyReportSent || markDailyReportSent)(
       reportDate,
       claim.claimToken,
-      env
+      env, period
     );
-    console.log(`[daily-report] sent date=${reportDate} source=${source}`);
+    console.log(`[${period}-report] sent date=${reportDate} source=${source}`);
 
     return { message, reportDate, source, status: "sent" };
   } catch (error) {
@@ -78,18 +89,18 @@ async function deliverDailyAnalyticsReport(options = {}, env = process.env, depe
           reportDate,
           claim.claimToken,
           error,
-          env
+          env, period
         );
       } else {
         await (dependencies.markDailyReportFailed || markDailyReportFailed)(
           reportDate,
           claim.claimToken,
           error,
-          env
+          env, period
         );
       }
     } catch (stateError) {
-      console.error("[daily-report] failed to record delivery error", stateError);
+      console.error(`[${period}-report] failed to record delivery error`, stateError);
     }
 
     throw error;
@@ -98,6 +109,7 @@ async function deliverDailyAnalyticsReport(options = {}, env = process.env, depe
 
 module.exports = {
   deliverDailyAnalyticsReport,
+  deliverMonthlyAnalyticsReport,
   formatMoscowIsoDate,
   getDailyReportDate,
 };

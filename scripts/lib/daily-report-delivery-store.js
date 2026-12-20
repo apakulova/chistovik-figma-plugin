@@ -3,7 +3,12 @@ const { neon } = require("@neondatabase/serverless");
 const { getNumberDiagnosticsDatabaseUrl } = require("./number-diagnostics-config");
 
 const DELIVERY_STATUSES = new Set(["failed", "sending", "sent", "uncertain"]);
-let schemaPromise = null;
+const schemas = new Map();
+
+// Separate tables let the first day of a month also have its own daily report.
+function reportTable(period) {
+  return period === "monthly" ? "monthly_analytics_report_deliveries" : "daily_analytics_report_deliveries";
+}
 
 function getDailyReportDatabaseUrl(env = process.env) {
   return env.ANALYTICS_DATABASE_URL || getNumberDiagnosticsDatabaseUrl(env);
@@ -46,15 +51,16 @@ function sanitizeDeliveryError(error) {
   return `${name}:${code}: ${message}`;
 }
 
-async function ensureDailyReportDeliverySchema(env = process.env) {
-  if (schemaPromise !== null) {
-    return schemaPromise;
+async function ensureDailyReportDeliverySchema(env = process.env, period = "daily") {
+  const table = reportTable(period);
+  if (schemas.has(table)) {
+    return schemas.get(table);
   }
 
   const sql = getSql(env);
-  schemaPromise = (async () => {
+  const schemaPromise = (async () => {
     await sql.query(`
-      CREATE TABLE IF NOT EXISTS daily_analytics_report_deliveries (
+      CREATE TABLE IF NOT EXISTS ${table} (
         report_date date PRIMARY KEY,
         status text NOT NULL,
         source text NOT NULL,
@@ -64,16 +70,17 @@ async function ensureDailyReportDeliverySchema(env = process.env) {
         finished_at timestamptz,
         last_error text,
         updated_at timestamptz NOT NULL DEFAULT now(),
-        CONSTRAINT daily_analytics_report_status_check CHECK (status IN ('failed', 'sending', 'sent', 'uncertain'))
+        CONSTRAINT ${table}_status_check CHECK (status IN ('failed', 'sending', 'sent', 'uncertain'))
       )
     `);
-    await sql.query("CREATE INDEX IF NOT EXISTS daily_analytics_report_status_idx ON daily_analytics_report_deliveries (status, report_date DESC)");
+    await sql.query(`CREATE INDEX IF NOT EXISTS ${period === "monthly" ? "monthly" : "daily"}_analytics_report_status_idx ON ${table} (status, report_date DESC)`);
     return sql;
   })().catch((error) => {
-    schemaPromise = null;
+    schemas.delete(table);
     throw error;
   });
 
+  schemas.set(table, schemaPromise);
   return schemaPromise;
 }
 
@@ -81,16 +88,18 @@ async function claimDailyReportDelivery(
   reportDate,
   source,
   options = {},
-  env = process.env
+  env = process.env,
+  period = "daily"
 ) {
   assertReportDate(reportDate);
-  const sql = await ensureDailyReportDeliverySchema(env);
+  const table = reportTable(period);
+  const sql = await ensureDailyReportDeliverySchema(env, period);
   const normalizedSource = normalizeSource(source);
   const claimToken = randomUUID();
   const force = options.force === true;
   const rows = await sql.query(
     `
-      INSERT INTO daily_analytics_report_deliveries (
+      INSERT INTO ${table} (
         report_date, status, source, claim_token, attempt_count, started_at, finished_at, last_error, updated_at
       )
       VALUES ($1::date, 'sending', $2, $3, 1, now(), NULL, NULL, now())
@@ -98,14 +107,14 @@ async function claimDailyReportDelivery(
         status = 'sending',
         source = EXCLUDED.source,
         claim_token = EXCLUDED.claim_token,
-        attempt_count = daily_analytics_report_deliveries.attempt_count + 1,
+        attempt_count = ${table}.attempt_count + 1,
         started_at = now(),
         finished_at = NULL,
         last_error = NULL,
         updated_at = now()
       WHERE
         $4::boolean
-        OR daily_analytics_report_deliveries.status = 'failed'
+        OR ${table}.status = 'failed'
       RETURNING report_date::text, status, source, claim_token, attempt_count, started_at, finished_at
     `,
     [reportDate, normalizedSource, claimToken, force]
@@ -124,7 +133,7 @@ async function claimDailyReportDelivery(
   const existingRows = await sql.query(
     `
       SELECT report_date::text, status, source, attempt_count, started_at, finished_at
-      FROM daily_analytics_report_deliveries
+      FROM ${table}
       WHERE report_date = $1::date
       LIMIT 1
     `,
@@ -140,12 +149,13 @@ async function claimDailyReportDelivery(
   };
 }
 
-async function markDailyReportSent(reportDate, claimToken, env = process.env) {
+async function markDailyReportSent(reportDate, claimToken, env = process.env, period = "daily") {
   assertReportDate(reportDate);
-  const sql = await ensureDailyReportDeliverySchema(env);
+  const table = reportTable(period);
+  const sql = await ensureDailyReportDeliverySchema(env, period);
   const rows = await sql.query(
     `
-      UPDATE daily_analytics_report_deliveries
+      UPDATE ${table}
       SET status = 'sent', finished_at = now(), last_error = NULL, updated_at = now()
       WHERE report_date = $1::date AND claim_token = $2 AND status = 'sending'
       RETURNING report_date::text
@@ -160,12 +170,13 @@ async function markDailyReportSent(reportDate, claimToken, env = process.env) {
   }
 }
 
-async function markDailyReportFailed(reportDate, claimToken, error, env = process.env) {
+async function markDailyReportFailed(reportDate, claimToken, error, env = process.env, period = "daily") {
   assertReportDate(reportDate);
-  const sql = await ensureDailyReportDeliverySchema(env);
+  const table = reportTable(period);
+  const sql = await ensureDailyReportDeliverySchema(env, period);
   await sql.query(
     `
-      UPDATE daily_analytics_report_deliveries
+      UPDATE ${table}
       SET status = 'failed', finished_at = now(), last_error = $3, updated_at = now()
       WHERE report_date = $1::date AND claim_token = $2 AND status = 'sending'
     `,
@@ -173,12 +184,13 @@ async function markDailyReportFailed(reportDate, claimToken, error, env = proces
   );
 }
 
-async function markDailyReportUncertain(reportDate, claimToken, error, env = process.env) {
+async function markDailyReportUncertain(reportDate, claimToken, error, env = process.env, period = "daily") {
   assertReportDate(reportDate);
-  const sql = await ensureDailyReportDeliverySchema(env);
+  const table = reportTable(period);
+  const sql = await ensureDailyReportDeliverySchema(env, period);
   await sql.query(
     `
-      UPDATE daily_analytics_report_deliveries
+      UPDATE ${table}
       SET status = 'uncertain', finished_at = now(), last_error = $3, updated_at = now()
       WHERE report_date = $1::date AND claim_token = $2 AND status = 'sending'
     `,

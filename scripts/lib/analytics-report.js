@@ -478,10 +478,11 @@ ORDER BY total DESC, selection_scope ASC
 `;
 }
 
-async function queryPostHog(query, name, env) {
+async function queryPostHog(query, name, env, signal) {
   const posthogHost = env.POSTHOG_HOST || DEFAULT_POSTHOG_HOST;
   const posthogProjectId = env.POSTHOG_PROJECT_ID || DEFAULT_POSTHOG_PROJECT_ID;
   const response = await fetch(`${posthogHost}/api/projects/${posthogProjectId}/query/`, {
+    signal,
     body: JSON.stringify({
       name,
       query: {
@@ -1209,6 +1210,15 @@ async function createWeeklyErrorsMessageOrDiagnostic(env = process.env) {
 
 module.exports = {
   AnalyticsReportError,
+  DEFAULT_POSTHOG_DASHBOARD_URL,
+  ERROR_CATEGORY_LABELS,
+  RUN_DEDUPLICATION_EXPRESSION,
+  escapeHtml,
+  formatHogqlDateTime,
+  getMoscowDateParts,
+  getMoscowDayStartUtc,
+  getRussianPlural,
+  queryPostHog,
   assertRequiredEnv,
   createAnalyticsMessage,
   createAnalyticsMessageOrDiagnostic,

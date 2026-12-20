@@ -5,6 +5,7 @@ const {
   createWeeklyPerformanceMessageOrDiagnostic,
   sendTelegramMessage,
 } = require("../scripts/lib/analytics-report");
+const { createMonthlyMessageOrDiagnostic } = require("../scripts/lib/monthly-report");
 
 function sendJson(response, statusCode, payload) {
   response.statusCode = statusCode;
@@ -60,6 +61,8 @@ module.exports = async function handler(request, response) {
 
     if (command === "/today") {
       text = await createAnalyticsMessageOrDiagnostic("today");
+    } else if (command === "/month") {
+      text = await createMonthlyMessageOrDiagnostic();
     } else if (command === "/speed") {
       text = await createWeeklyPerformanceMessageOrDiagnostic();
     } else if (command === "/errors") {
